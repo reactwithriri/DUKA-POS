@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DUKA POS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        
+        /* View Transitions */
+        .view-section { display: none; animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
+        .view-section.active { display: flex; }
+        @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        
+        /* Navigation */
+        .nav-item { position: relative; transition: all 0.2s ease; }
+        .nav-item:hover { background-color: rgba(255,255,255,0.05); color: #fff; }
+        .nav-item.active { background-color: rgba(59, 130, 246, 0.1); color: #60a5fa; }
+        .nav-item.active::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background-color: #3b82f6; border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
+
+        /* Login Screen */
+        #login-view { animation: fadeIn 0.5s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+        /* 80mm THERMAL RECEIPT STYLING */
+        @media print {
+            @page { margin: 0; size: 80mm auto; } /* Continuous roll, 80mm width */
+            body * { visibility: hidden; height: 0; overflow: hidden; }
+            
+            #receipt-print-area, #receipt-print-area * { 
+                visibility: visible; 
+                height: auto; 
+            }
+            
+            #receipt-print-area {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 78mm; /* Slight padding to prevent cutoff */
+                padding: 2mm 2mm 5mm 2mm;
+                font-family: 'Courier New', Courier, monospace; /* Monospace for alignment */
+                font-size: 12px;
+                line-height: 1.2;
+                color: black;
+                background: white;
+            }
+
+            /* Helpers for Receipt */
+            .r-bold { font-weight: 900; }
+            .r-center { text-align: center; }
+            .r-right { text-align: right; }
+            .r-flex { display: flex; justify-content: space-between; }
+            .r-border-b { border-bottom: 1px dashed black; margin: 5px 0; padding-bottom: 2px; }
+            .r-border-t { border-top: 1px dashed black; margin: 5px 0; padding-top: 2px; }
+            .r-header { font-size: 16px; text-transform: uppercase; margin-bottom: 2px; }
+            .r-text-sm { font-size: 10px; }
+            .r-text-lg { font-size: 14px; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 h-screen overflow-hidden text-slate-800 font-sans">
+
+    <!-- === LOGIN SCREEN === -->
+    <div id="login-view" class="fixed inset-0 z-50 flex bg-slate-900 items-center justify-center">
+        <div class="bg-white w-full max-w-md p-10 rounded-3xl shadow-2xl border border-slate-800">
+            <div class="text-center mb-8">
+                <div class="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center text-white text-2xl mx-auto mb-4 shadow-lg shadow-blue-500/30">
+                    <i class="fas fa-layer-group"></i>
+                </div>
+                <h1 class="text-3xl font-extrabold text-slate-900 tracking-tight">DUKA<span class="text-blue-600">POS</span></h1>
+                <p class="text-slate-500 mt-2">Sign in to access your terminal</p>
+            </div>
+            
+            <form onsubmit="handleLogin(event)" class="space-y-5">
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 uppercase mb-2">Username</label>
+                    <div class="relative">
+                        <i class="fas fa-user absolute left-4 top-3.5 text-slate-400"></i>
+                        <input type="text" id="login-user" class="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition" placeholder="admin or cashier" required>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 uppercase mb-2">Password</label>
+                    <div class="relative">
+                        <i class="fas fa-lock absolute left-4 top-3.5 text-slate-400"></i>
+                        <input type="password" id="login-pass" class="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition" placeholder="123" required>
+                    </div>
+                </div>
+                <div id="login-error" class="text-red-500 text-sm text-center hidden">Invalid credentials</div>
+                <button type="submit" class="w-full bg-blue-600 text-white py-3.5 rounded-xl font-bold hover:bg-blue-700 transition shadow-lg shadow-blue-500/30">Sign In</button>
+            </form>
+            <div class="mt-6 text-center text-xs text-slate-400">
+                <p>Default: admin / 123</p>
+                <p>Cashier: cashier / 123</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- === MAIN APP LAYOUT (Hidden until login) === -->
+    <div id="app-layout" class="h-full flex hidden">
+        <!-- SIDEBAR -->
+        <aside class="w-64 bg-slate-900 flex flex-col shadow-2xl z-20 border-r border-slate-800">
+            <div class="h-20 flex items-center px-8 border-b border-slate-800/80 bg-slate-900">
+                <div class="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white mr-3 shadow-lg shadow-blue-500/20">
+                    <i class="fas fa-layer-group text-sm"></i>
+                </div>
+                <h1 class="text-lg font-bold text-white tracking-wide">DUKA<span class="text-blue-500">POS</span></h1>
+            </div>
+            <nav class="flex-1 py-6 space-y-1 overflow-y-auto custom-scrollbar">
+                <p class="px-8 text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-3 mt-2">Main Menu</p>
+                
+                <!-- Common Items -->
+                <a href="#" onclick="switchView('dashboard')" id="nav-dashboard" class="nav-item flex items-center px-8 py-3.5 text-slate-400 group active">
+                    <i class="fas fa-grid-2 w-6 group-hover:text-blue-400 transition"></i><span class="font-medium text-sm">Dashboard</span>
+                </a>
+                
+                <!-- Admin Only Items -->
+                <a href="#" onclick="switchView('products')" id="nav-products" class="nav-item admin-only flex items-center px-8 py-3.5 text-slate-400 group">
+                    <i class="fas fa-box w-6 group-hover:text-blue-400 transition"></i><span class="font-medium text-sm">Inventory</span>
+                </a>
+                <a href="#" onclick="switchView('sales')" id="nav-sales" class="nav-item admin-only flex items-center px-8 py-3.5 text-slate-400 group">
+                    <i class="fas fa-chart-pie w-6 group-hover:text-blue-400 transition"></i><span class="font-medium text-sm">Sales History</span>
+                </a>
+                <a href="#" onclick="switchView('suppliers')" id="nav-suppliers" class="nav-item admin-only flex items-center px-8 py-3.5 text-slate-400 group">
+                    <i class="fas fa-truck-fast w-6 group-hover:text-blue-400 transition"></i><span class="font-medium text-sm">Suppliers</span>
+                </a>
+                
+                <p class="px-8 text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-3 mt-8 admin-only">Administration</p>
+                <a href="#" onclick="switchView('settings')" id="nav-settings" class="nav-item admin-only flex items-center px-8 py-3.5 text-slate-400 group">
+                    <i class="fas fa-sliders w-6 group-hover:text-blue-400 transition"></i><span class="font-medium text-sm">Settings</span>
+                </a>
+            </nav>
+            <div class="p-5 border-t border-slate-800 bg-slate-900/50">
+                <div class="flex items-center gap-3 p-2 rounded-xl hover:bg-slate-800/50 transition cursor-pointer" onclick="handleLogout()">
+                    <img id="user-avatar" src="https://ui-avatars.com/api/?name=User&background=3b82f6&color=fff" class="w-9 h-9 rounded-full border border-slate-700" alt="User">
+                    <div class="overflow-hidden">
+                        <p class="text-sm font-semibold text-white truncate" id="user-name-display">User</p>
+                        <p class="text-xs text-slate-500 truncate" id="user-role-display">Role</p>
+                    </div>
+                    <i class="fas fa-sign-out-alt text-slate-500 ml-auto hover:text-red-400"></i>
+                </div>
+            </div>
+        </aside>
+
+        <!-- MAIN CONTENT -->
+        <main class="flex-1 flex flex-col h-full relative overflow-hidden bg-slate-50">
+            <!-- HEADER -->
+            <header class="h-20 bg-white border-b border-slate-200/60 flex items-center justify-between px-8 shadow-sm z-10">
+                <div class="flex flex-col">
+                    <h2 id="page-title" class="text-xl font-bold text-slate-800">Dashboard</h2>
+                    <div id="connection-status" class="hidden text-xs font-bold text-amber-600 flex items-center mt-1"><i class="fas fa-wifi-slash mr-1"></i> Offline Mode</div>
+                </div>
+                <div class="flex items-center gap-6">
+                    <div class="text-right hidden md:block"><p id="date-display" class="text-sm font-medium text-slate-500"></p><p id="time-display" class="text-xs text-slate-400"></p></div>
+                    <button onclick="switchView('pos')" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-semibold shadow-lg shadow-blue-500/30 transition transform active:scale-95 flex items-center gap-2 text-sm"><i class="fas fa-calculator"></i><span>Open Terminal</span></button>
+                </div>
+            </header>
+
+            <!-- VIEWS -->
+            <div class="flex-1 overflow-hidden relative">
+                <!-- 1. DASHBOARD -->
+                <div id="view-dashboard" class="view-section active flex-col p-8 h-full overflow-y-auto custom-scrollbar">
+                    <div class="w-full bg-gradient-to-r from-gray-900 to-slate-800 rounded-3xl p-12 mb-10 text-white shadow-2xl relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between border border-slate-700/50">
+                        <div class="absolute right-0 top-0 h-full w-1/2 bg-gradient-to-l from-white/5 to-transparent -skew-x-12 transform translate-x-20 pointer-events-none"></div>
+                        <div class="absolute -left-10 -bottom-10 w-64 h-64 bg-blue-500/10 rounded-full blur-3xl pointer-events-none"></div>
+                        <div class="relative z-10 max-w-2xl">
+                            <h1 id="greeting-text" class="text-3xl font-bold mb-2 tracking-tight text-white">Good Morning! 👋</h1>
+                            <p class="text-slate-400 text-base font-medium leading-relaxed">Here's a quick summary of your store's performance today.</p>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+                        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100"><p class="text-slate-500 text-xs font-bold uppercase tracking-wider mb-1">Total Revenue</p><h3 class="text-2xl font-bold text-slate-800" id="dash-revenue">Ksh 0.00</h3></div>
+                        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100"><p class="text-slate-500 text-xs font-bold uppercase tracking-wider mb-1">Total Orders</p><h3 class="text-2xl font-bold text-slate-800" id="dash-orders">0</h3></div>
+                        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100"><p class="text-slate-500 text-xs font-bold uppercase tracking-wider mb-1">Inventory Items</p><h3 class="text-2xl font-bold text-slate-800" id="dash-products">0</h3></div>
+                        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100"><p class="text-slate-500 text-xs font-bold uppercase tracking-wider mb-1">Avg. Order Value</p><h3 class="text-2xl font-bold text-slate-800" id="dash-avg">Ksh 0.00</h3></div>
+                    </div>
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+                        <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col h-80">
+                            <div class="flex items-center gap-3 mb-4"><div class="p-2 bg-red-50 text-red-500 rounded-lg"><i class="fas fa-exclamation-triangle"></i></div><h3 class="font-bold text-slate-800 text-sm">Low Stock Alert</h3></div>
+                            <div class="overflow-y-auto flex-1 pr-2 custom-scrollbar"><table class="w-full text-left text-sm"><thead class="text-xs text-slate-400 uppercase border-b border-slate-100"><tr><th class="pb-2 font-semibold">Item</th><th class="pb-2 text-right font-semibold">Left</th></tr></thead><tbody id="low-stock-list" class="divide-y divide-slate-50"></tbody></table></div>
+                        </div>
+                        <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col h-80">
+                            <div class="flex items-center gap-3 mb-4"><div class="p-2 bg-emerald-50 text-emerald-500 rounded-lg"><i class="fas fa-trophy"></i></div><h3 class="font-bold text-slate-800 text-sm">Best Sellers (Revenue)</h3></div>
+                            <div class="overflow-y-auto flex-1 pr-2 custom-scrollbar"><table class="w-full text-left text-sm"><thead class="text-xs text-slate-400 uppercase border-b border-slate-100"><tr><th class="pb-2 font-semibold">Item</th><th class="pb-2 text-right font-semibold">Sales</th></tr></thead><tbody id="best-selling-list" class="divide-y divide-slate-50"></tbody></table></div>
+                        </div>
+                        <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col h-80">
+                            <div class="flex items-center gap-3 mb-4"><div class="p-2 bg-orange-50 text-orange-500 rounded-lg"><i class="fas fa-hourglass-half"></i></div><h3 class="font-bold text-slate-800 text-sm">Slow Moving (Qty)</h3></div>
+                            <div class="overflow-y-auto flex-1 pr-2 custom-scrollbar"><table class="w-full text-left text-sm"><thead class="text-xs text-slate-400 uppercase border-b border-slate-100"><tr><th class="pb-2 font-semibold">Item</th><th class="pb-2 text-right font-semibold">Sold</th></tr></thead><tbody id="slow-moving-list" class="divide-y divide-slate-50"></tbody></table></div>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-100 flex-1 overflow-hidden flex flex-col min-h-[300px]">
+                        <div class="p-6 border-b border-slate-100 flex justify-between items-center"><h3 class="font-bold text-slate-800 text-lg">Recent Transactions</h3><button onclick="switchView('sales')" class="text-sm text-blue-600 hover:text-blue-700 font-semibold">View All</button></div>
+                        <div class="overflow-y-auto flex-1"><table class="w-full text-left"><thead class="bg-slate-50 text-slate-500 text-xs uppercase font-semibold sticky top-0"><tr><th class="p-5">Order ID</th><th class="p-5">Items</th><th class="p-5">Amount</th><th class="p-5">Status</th></tr></thead><tbody id="dashboard-sales-table" class="text-sm text-slate-600 divide-y divide-slate-100"></tbody></table></div>
+                    </div>
+                </div>
+
+                <!-- 2. POS VIEW -->
+                <div id="view-pos" class="view-section h-full flex-row bg-slate-100">
+                    <div class="w-2/3 flex flex-col h-full p-6 overflow-hidden">
+                        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 mb-6 flex flex-wrap gap-4 items-center justify-between">
+                            <div class="relative flex-1 min-w-[200px]"><i class="fas fa-search absolute left-3 top-3.5 text-slate-400"></i><input type="text" id="pos-search" onkeyup="searchProducts()" placeholder="Search products..." class="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm transition"></div>
+                            <div class="flex gap-2">
+                                <button onclick="filterProducts('all')" class="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-700 transition">All</button>
+                                <button onclick="filterProducts('Coffee')" class="bg-white text-slate-600 border border-slate-200 px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-50 hover:border-blue-300 transition">Coffee</button>
+                                <button onclick="filterProducts('Bakery')" class="bg-white text-slate-600 border border-slate-200 px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-50 hover:border-blue-300 transition">Bakery</button>
+                                <button onclick="filterProducts('Drinks')" class="bg-white text-slate-600 border border-slate-200 px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-50 hover:border-blue-300 transition">Drinks</button>
+                            </div>
+                        </div>
+                        <div id="product-grid" class="grid grid-cols-3 xl:grid-cols-4 gap-4 overflow-y-auto pb-20 scrollbar-hide pr-1"></div>
+                    </div>
+                    <div class="w-1/3 bg-white h-full border-l border-slate-200 flex flex-col shadow-2xl z-10">
+                        <div class="p-6 bg-slate-50 border-b border-slate-200"><div class="flex justify-between items-center mb-1"><h3 class="font-bold text-slate-800 text-lg">Order</h3><button onclick="clearCart()" class="text-xs text-red-500 hover:text-red-700 font-medium">Clear</button></div><span class="text-xs text-slate-400">#<span id="trans-id">--</span></span></div>
+                        <div id="cart-items" class="flex-1 overflow-y-auto p-4 space-y-3"><div class="h-full flex flex-col items-center justify-center text-slate-300"><i class="fas fa-basket-shopping text-5xl mb-4"></i><p>Empty</p></div></div>
+                        <div class="p-6 bg-slate-50 border-t border-slate-200"><div class="flex justify-between items-center mb-4"><span class="text-lg font-bold text-slate-800">Total</span><span id="total" class="text-2xl font-bold text-blue-600">Ksh 0.00</span></div><button onclick="openPaymentModal()" id="checkout-btn" class="w-full bg-blue-600 text-white py-4 rounded-xl font-bold text-lg shadow-lg hover:bg-blue-700 transition disabled:opacity-50" disabled>CHARGE</button></div>
+                    </div>
+                </div>
+
+                <!-- 3. INVENTORY VIEW -->
+                <div id="view-products" class="view-section flex-col p-8 h-full overflow-y-auto">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+                        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 transition hover:shadow-md"><div class="flex justify-between items-start"><div><p class="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Products</p><h3 class="text-2xl font-bold text-slate-800 mt-1" id="inv-total-items">0</h3></div><div class="p-3 bg-blue-50 text-blue-600 rounded-xl"><i class="fas fa-box"></i></div></div></div>
+                        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 transition hover:shadow-md"><div class="flex justify-between items-start"><div><p class="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Inventory Value</p><h3 class="text-2xl font-bold text-slate-800 mt-1" id="inv-total-value">Ksh 0.00</h3></div><div class="p-3 bg-emerald-50 text-emerald-600 rounded-xl"><i class="fas fa-sack-dollar"></i></div></div></div>
+                        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 transition hover:shadow-md"><div class="flex justify-between items-start"><div><p class="text-xs font-bold text-slate-500 uppercase tracking-wider">Low Stock Alerts</p><h3 class="text-2xl font-bold text-red-600 mt-1" id="inv-low-stock">0</h3></div><div class="p-3 bg-red-50 text-red-600 rounded-xl"><i class="fas fa-exclamation-triangle"></i></div></div></div>
+                    </div>
+                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex-1 overflow-hidden flex flex-col">
+                        <div class="flex justify-between mb-6"><h3 class="font-bold text-lg text-slate-800">Product Inventory</h3><button onclick="openProductModal()" class="bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-lg shadow-emerald-500/30 transition"><i class="fas fa-plus mr-2"></i> Add Product</button></div>
+                        <div class="overflow-y-auto flex-1"><table class="w-full text-left"><thead class="bg-slate-50 text-slate-500 text-xs uppercase font-bold rounded-lg"><tr><th class="p-4 rounded-l-lg">Product</th><th class="p-4">Category</th><th class="p-4">Stock</th><th class="p-4">Price</th><th class="p-4 rounded-r-lg text-right">Actions</th></tr></thead><tbody id="inventory-table" class="text-sm divide-y divide-slate-100"></tbody></table></div>
+                    </div>
+                </div>
+
+                <!-- 4. SALES VIEW -->
+                <div id="view-sales" class="view-section flex-col p-8 h-full overflow-y-auto">
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden"><div class="p-6 border-b border-slate-100"><h3 class="font-bold text-lg text-slate-800">All Sales Records</h3></div><table class="w-full text-left"><thead class="bg-slate-50 text-slate-500 text-xs uppercase font-bold"><tr><th class="p-4">Txn ID</th><th class="p-4">Date</th><th class="p-4">Items</th><th class="p-4">Amount</th></tr></thead><tbody id="full-sales-table" class="text-sm text-slate-600 divide-y divide-slate-100"></tbody></table></div>
+                </div>
+
+                <div id="view-suppliers" class="view-section flex-col p-8 h-full items-center justify-center text-slate-400"><i class="fas fa-truck text-6xl mb-4 text-slate-200"></i><h3 class="font-bold">Supplier Management</h3></div>
+                
+                <!-- 5. SETTINGS VIEW -->
+                <div id="view-settings" class="view-section flex-col p-8 h-full overflow-y-auto">
+                    <div class="max-w-3xl w-full mx-auto">
+                        <h2 class="text-2xl font-bold text-slate-800 mb-6">System Settings</h2>
+                        
+                        <!-- User Management -->
+                        <div class="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 mb-6">
+                            <div class="flex justify-between items-center mb-4 border-b border-slate-100 pb-2">
+                                <h3 class="text-lg font-bold text-slate-800">User Management</h3>
+                                <button onclick="openUserModal()" class="bg-slate-800 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-slate-700 transition"><i class="fas fa-user-plus mr-2"></i> Add User</button>
+                            </div>
+                            <table class="w-full text-left text-sm">
+                                <thead class="text-slate-500 font-bold uppercase text-xs"><tr><th class="py-2">Name</th><th class="py-2">Username</th><th class="py-2">Role</th><th class="py-2 text-right">Action</th></tr></thead>
+                                <tbody id="users-table-body" class="divide-y divide-slate-100 text-slate-700">
+                                    <!-- JS Populated -->
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- Store Profile -->
+                        <div class="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 mb-6"><h3 class="text-lg font-bold text-slate-800 mb-4 border-b border-slate-100 pb-2">Store Profile</h3><div class="grid grid-cols-1 md:grid-cols-2 gap-6"><div><label class="block text-xs font-bold text-slate-500 uppercase mb-2">Store Name</label><input type="text" id="set-store-name" class="w-full p-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"></div><div><label class="block text-xs font-bold text-slate-500 uppercase mb-2">Phone Number</label><input type="text" id="set-store-phone" class="w-full p-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"></div><div class="md:col-span-2"><label class="block text-xs font-bold text-slate-500 uppercase mb-2">Address</label><input type="text" id="set-store-address" class="w-full p-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"></div></div></div>
+                        
+                        <!-- Financials -->
+                        <div class="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 mb-6"><h3 class="text-lg font-bold text-slate-800 mb-4 border-b border-slate-100 pb-2">Financial Configuration</h3><div class="grid grid-cols-1 md:grid-cols-2 gap-6"><div><label class="block text-xs font-bold text-slate-500 uppercase mb-2">Tax Rate (%)</label><input type="number" id="set-tax-rate" step="0.1" class="w-full p-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"></div><div><label class="block text-xs font-bold text-slate-500 uppercase mb-2">Currency Symbol</label><input type="text" id="set-currency" class="w-full p-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"></div></div></div>
+                        
+                        <div class="flex justify-end"><button onclick="saveSettings()" class="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3 rounded-xl font-bold shadow-lg shadow-blue-500/30 transition active:scale-95">Save Changes</button></div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- === NEW SMART PAYMENT MODAL === -->
+    <div id="payment-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-900/60 backdrop-blur-sm">
+        <div class="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden transform scale-95 transition-all duration-300" id="payment-modal-content">
+            <div class="p-5 border-b border-slate-100 flex justify-between items-center">
+                <h3 class="text-xl font-bold text-slate-800">Checkout</h3>
+                <button onclick="closePaymentModal()" class="text-slate-400 hover:text-slate-600"><i class="fas fa-times text-lg"></i></button>
+            </div>
+            
+            <div class="bg-slate-50 p-6 text-center border-b border-slate-100">
+                <p class="text-xs uppercase text-slate-500 font-bold mb-1 tracking-wider">Total Payable</p>
+                <h2 class="text-4xl font-extrabold text-slate-900" id="modal-total-amount">Ksh 0.00</h2>
+            </div>
+
+            <div class="p-6">
+                <!-- VIEW 1: Method Selection -->
+                <div id="pay-method-select" class="grid grid-cols-2 gap-4">
+                    <button onclick="showCashView()" class="flex flex-col items-center justify-center p-6 bg-emerald-50 border-2 border-emerald-100 rounded-2xl hover:bg-emerald-100 hover:border-emerald-300 transition group">
+                        <i class="fas fa-money-bill-wave text-3xl text-emerald-500 mb-3 group-hover:scale-110 transition"></i>
+                        <span class="font-bold text-emerald-900">CASH</span>
+                    </button>
+                    <button onclick="showMpesaView()" class="flex flex-col items-center justify-center p-6 bg-green-50 border-2 border-green-100 rounded-2xl hover:bg-green-100 hover:border-green-300 transition group">
+                        <i class="fas fa-mobile-alt text-3xl text-green-600 mb-3 group-hover:scale-110 transition"></i>
+                        <span class="font-bold text-green-900">M-PESA</span>
+                    </button>
+                </div>
+
+                <!-- VIEW 2: Cash Input -->
+                <div id="pay-cash-view" class="hidden space-y-5">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 uppercase mb-2">Amount Tendered</label>
+                        <div class="relative">
+                            <span class="absolute left-4 top-3.5 text-slate-400 font-bold">Ksh</span>
+                            <input type="number" id="cash-tendered" oninput="calculateChange()" class="w-full pl-12 pr-4 py-3 text-lg font-bold border-2 border-slate-200 rounded-xl focus:ring-0 focus:border-blue-500 outline-none transition" placeholder="0.00">
+                        </div>
+                    </div>
+                    
+                    <div class="flex gap-2 overflow-x-auto pb-2">
+                        <button onclick="setExactCash()" class="px-4 py-2 bg-slate-100 text-slate-600 text-sm font-bold rounded-lg hover:bg-slate-200 transition">Exact</button>
+                        <button onclick="addCash(100)" class="px-4 py-2 bg-slate-100 text-slate-600 text-sm font-bold rounded-lg hover:bg-slate-200 transition">+100</button>
+                        <button onclick="addCash(500)" class="px-4 py-2 bg-slate-100 text-slate-600 text-sm font-bold rounded-lg hover:bg-slate-200 transition">+500</button>
+                        <button onclick="addCash(1000)" class="px-4 py-2 bg-slate-100 text-slate-600 text-sm font-bold rounded-lg hover:bg-slate-200 transition">+1000</button>
+                    </div>
+
+                    <div class="flex justify-between items-center bg-blue-50 p-4 rounded-xl border border-blue-100">
+                        <span class="font-bold text-blue-800">Change Due:</span>
+                        <span id="cash-change" class="font-extrabold text-2xl text-blue-600">Ksh 0.00</span>
+                    </div>
+
+                    <button onclick="processCashPayment()" class="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold text-lg shadow-lg hover:bg-emerald-700 transition">Confirm & Print</button>
+                    <button onclick="resetPaymentView()" class="w-full py-2 text-slate-400 hover:text-slate-600 text-sm font-medium">Back to methods</button>
+                </div>
+
+                <!-- VIEW 3: M-Pesa -->
+                <div id="pay-mpesa-view" class="hidden space-y-5">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 uppercase mb-2">Customer Phone</label>
+                        <input type="text" id="mpesa-phone" class="w-full p-3 border-2 border-slate-200 rounded-xl focus:border-green-500 outline-none text-lg font-medium" placeholder="07..." value="07">
+                    </div>
+                    
+                    <button onclick="triggerSTK()" id="btn-stk" class="w-full bg-green-600 text-white py-4 rounded-xl font-bold text-lg shadow-lg hover:bg-green-700 transition flex items-center justify-center gap-2">
+                        <i class="fas fa-paper-plane"></i> Send STK Push
+                    </button>
+                    
+                    <div id="mpesa-status" class="hidden text-center py-6 bg-slate-50 rounded-xl border border-slate-100">
+                        <i class="fas fa-circle-notch fa-spin text-green-500 text-3xl mb-3"></i>
+                        <p class="text-slate-800 font-bold animate-pulse">Waiting for Customer PIN...</p>
+                        <p class="text-xs text-slate-400 mt-1">Transaction Pending...</p>
+                    </div>
+
+                    <div id="mpesa-confirm-manual" class="hidden pt-2 border-t border-slate-100">
+                         <p class="text-xs text-slate-500 text-center mb-3">STK didn't popup? Confirm transaction manually.</p>
+                         <button onclick="processMpesaPayment()" class="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-700 transition">Confirm Payment Received</button>
+                    </div>
+                    <button onclick="resetPaymentView()" class="w-full py-2 text-slate-400 hover:text-slate-600 text-sm font-medium">Back to methods</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Other Modals -->
+    <div id="product-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-900/60 backdrop-blur-sm"><div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 transform scale-95 transition-all duration-300"><div class="flex justify-between items-center mb-6"><h3 class="text-xl font-bold" id="product-modal-title">Add Product</h3><button onclick="closeProductModal()" class="text-slate-400"><i class="fas fa-times"></i></button></div><form onsubmit="saveProduct(event)" class="space-y-4"><input type="hidden" id="prod-id"><div><label class="block text-xs font-bold text-slate-500 uppercase mb-1">Product Name</label><input type="text" id="prod-name" required class="w-full p-3 border border-slate-200 rounded-lg outline-none"></div><div class="grid grid-cols-2 gap-4"><div><label class="block text-xs font-bold text-slate-500 uppercase mb-1">Price</label><input type="number" id="prod-price" required step="0.01" class="w-full p-3 border border-slate-200 rounded-lg outline-none"></div><div><label class="block text-xs font-bold text-slate-500 uppercase mb-1">Stock</label><input type="number" id="prod-stock" required class="w-full p-3 border border-slate-200 rounded-lg outline-none"></div></div><div><label class="block text-xs font-bold text-slate-500 uppercase mb-1">Category</label><select id="prod-category" class="w-full p-3 border border-slate-200 rounded-lg outline-none bg-white"><option value="Coffee">Coffee</option><option value="Bakery">Bakery</option><option value="Drinks">Drinks</option><option value="Food">Food</option></select></div><div><label class="block text-xs font-bold text-slate-500 uppercase mb-1">Image URL</label><input type="text" id="prod-image" class="w-full p-3 border border-slate-200 rounded-lg outline-none" placeholder="https://..."></div><button type="submit" class="w-full bg-blue-600 text-white py-3 rounded-lg font-bold hover:bg-blue-700 transition">Save Product</button></form></div></div>
+    <div id="stock-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-900/60 backdrop-blur-sm"><div class="bg-white rounded-2xl shadow-2xl w-80 p-6 text-center"><h3 class="text-lg font-bold mb-4">Update Stock</h3><input type="hidden" id="stock-id"><input type="number" id="stock-val" class="w-full p-3 border border-slate-200 rounded-lg mb-4 text-center text-xl font-bold" placeholder="0"><div class="flex gap-2"><button onclick="closeStockModal()" class="flex-1 py-2 bg-slate-100 text-slate-600 rounded-lg font-bold">Cancel</button><button onclick="confirmStockUpdate()" class="flex-1 py-2 bg-blue-600 text-white rounded-lg font-bold">Update</button></div></div></div>
+    <div id="delete-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-900/60 backdrop-blur-sm"><div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6"><div class="text-center mb-6"><div class="w-16 h-16 bg-red-100 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl"><i class="fas fa-trash-alt"></i></div><h3 class="text-xl font-bold text-slate-800">Delete Product?</h3><p class="text-slate-500 text-sm mt-2">This action cannot be undone. Please type the product name <span id="del-target-name" class="font-bold text-slate-800"></span> below to confirm.</p></div><input type="hidden" id="del-id"><input type="text" id="del-confirm-input" class="w-full p-3 border border-red-200 rounded-lg focus:ring-2 focus:ring-red-500 outline-none mb-4" placeholder="Type product name..."><div class="flex gap-3"><button onclick="closeDeleteModal()" class="flex-1 py-3 bg-slate-100 text-slate-600 rounded-lg font-bold hover:bg-slate-200">Cancel</button><button onclick="confirmDelete()" class="flex-1 py-3 bg-red-600 text-white rounded-lg font-bold hover:bg-red-700 shadow-lg shadow-red-500/30">Delete</button></div></div></div>
+    <div id="user-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-900/60 backdrop-blur-sm"><div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 transform scale-95 transition-all duration-300"><div class="flex justify-between items-center mb-6"><h3 class="text-xl font-bold">Add User</h3><button onclick="closeUserModal()" class="text-slate-400"><i class="fas fa-times"></i></button></div><form onsubmit="saveUser(event)" class="space-y-4"><div><label class="block text-xs font-bold text-slate-500 uppercase mb-1">Full Name</label><input type="text" id="user-name" required class="w-full p-3 border border-slate-200 rounded-lg outline-none"></div><div><label class="block text-xs font-bold text-slate-500 uppercase mb-1">Username</label><input type="text" id="user-username" required class="w-full p-3 border border-slate-200 rounded-lg outline-none"></div><div><label class="block text-xs font-bold text-slate-500 uppercase mb-1">Password</label><input type="password" id="user-password" required class="w-full p-3 border border-slate-200 rounded-lg outline-none"></div><div><label class="block text-xs font-bold text-slate-500 uppercase mb-1">Role</label><select id="user-role" class="w-full p-3 border border-slate-200 rounded-lg outline-none bg-white"><option value="cashier">Cashier</option><option value="admin">Admin</option></select></div><button type="submit" class="w-full bg-blue-600 text-white py-3 rounded-lg font-bold hover:bg-blue-700 transition">Create User</button></form></div></div>
+
+    <!-- Receipt (80mm Design) -->
+    <div id="receipt-print-area" class="hidden">
+        <div class="text-center mb-2">
+            <h1 class="r-header r-bold" id="r-store-name">DUKA POS</h1>
+            <p class="r-text-sm" id="r-store-address">Nairobi, Kenya</p>
+            <p class="r-text-sm" id="r-store-phone">Tel: +254 700 000000</p>
+        </div>
+        
+        <div class="r-border-b"></div>
+        
+        <div class="r-flex r-text-sm">
+            <span>Date: <span id="r-date"></span></span>
+            <span>Time: <span id="r-time"></span></span>
+        </div>
+        
+        <div class="r-border-b"></div>
+
+        <!-- Header -->
+        <div class="r-flex r-text-sm r-bold mb-1">
+            <span style="width: 10%">Qty</span>
+            <span style="width: 50%">Item</span>
+            <span style="width: 20%" class="r-right">Price</span>
+            <span style="width: 20%" class="r-right">Total</span>
+        </div>
+        
+        <!-- Items -->
+        <div id="r-items" class="mb-2">
+            <!-- JS Populated -->
+        </div>
+
+        <div class="r-border-b"></div>
+
+        <!-- Totals -->
+        <div class="r-flex r-bold r-text-lg">
+            <span>TOTAL</span>
+            <span id="r-total">0.00</span>
+        </div>
+        
+        <div class="r-flex r-text-sm mt-2">
+            <span>Payment:</span>
+            <span id="r-method">Cash</span>
+        </div>
+        <div class="r-flex r-text-sm" id="r-tendered-row">
+            <span>Tendered:</span>
+            <span id="r-tendered">0.00</span>
+        </div>
+        <div class="r-flex r-text-sm" id="r-change-row">
+            <span>Change:</span>
+            <span id="r-change">0.00</span>
+        </div>
+
+        <div class="r-border-b mt-4"></div>
+
+        <div class="r-center r-text-sm mt-2">
+            <p>Thank you for shopping!</p>
+            <p>*** Customer Copy ***</p>
+        </div>
+    </div>
+
+    <script>
+        // --- STATE ---
+        let systemSettings = { store_name: 'DUKA POS', store_address: 'Nairobi, Kenya', store_phone: '+254 700 000000', tax_rate: '16', currency: 'Ksh' };
+        let allProducts = [], allSales = [], allUsers = [], cart = [];
+        let isOffline = false, currentUser = null, currentCartTotal = 0;
+        const API_BASE = 'http://localhost:3000/api';
+
+        // --- MOCK DATA ---
+        const mockProducts = [{ id: 1, name: "Espresso", price: 250, category: "Coffee", image: "https://via.placeholder.com/150", stock: 15 }];
+        const mockUsers = [{ id: 1, username: 'admin', password: '123', role: 'admin', name: 'Admin User' }];
+
+        // --- HELPERS ---
+        const formatMoney = (a) => `${systemSettings.currency} ` + Number(a).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const getGreeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good Morning' : h < 18 ? 'Good Afternoon' : 'Good Evening'; };
+
+        document.addEventListener('DOMContentLoaded', async () => { updateDateTime(); setInterval(updateDateTime, 60000); });
+
+        // --- PAYMENT LOGIC START ---
+        function openPaymentModal() {
+            const sub = cart.reduce((s, i) => s + (i.price * i.qty), 0);
+            const tax = parseFloat(systemSettings.tax_rate) / 100;
+            currentCartTotal = sub * (1 + tax);
+            
+            document.getElementById('modal-total-amount').innerText = formatMoney(currentCartTotal);
+            
+            // Reset Views
+            document.getElementById('pay-method-select').classList.remove('hidden');
+            document.getElementById('pay-cash-view').classList.add('hidden');
+            document.getElementById('pay-mpesa-view').classList.add('hidden');
+            document.getElementById('mpesa-status').classList.add('hidden');
+            document.getElementById('mpesa-confirm-manual').classList.add('hidden');
+            document.getElementById('btn-stk').classList.remove('hidden');
+            
+            // Cash Reset
+            document.getElementById('cash-tendered').value = '';
+            document.getElementById('cash-change').innerText = formatMoney(0);
+
+            const modal = document.getElementById('payment-modal');
+            modal.classList.remove('hidden');
+            setTimeout(() => { modal.children[0].classList.remove('scale-95', 'opacity-0'); modal.children[0].classList.add('scale-100', 'opacity-100'); }, 10);
+        }
+
+        function closePaymentModal() {
+            const modal = document.getElementById('payment-modal');
+            modal.children[0].classList.add('scale-95', 'opacity-0');
+            setTimeout(() => modal.classList.add('hidden'), 300);
+        }
+
+        function resetPaymentView() {
+            document.getElementById('pay-method-select').classList.remove('hidden');
+            document.getElementById('pay-cash-view').classList.add('hidden');
+            document.getElementById('pay-mpesa-view').classList.add('hidden');
+        }
+
+        function showCashView() {
+            document.getElementById('pay-method-select').classList.add('hidden');
+            document.getElementById('pay-cash-view').classList.remove('hidden');
+            document.getElementById('cash-tendered').focus();
+        }
+
+        function showMpesaView() {
+            document.getElementById('pay-method-select').classList.add('hidden');
+            document.getElementById('pay-mpesa-view').classList.remove('hidden');
+        }
+
+        function calculateChange() {
+            const tendered = parseFloat(document.getElementById('cash-tendered').value) || 0;
+            const change = tendered - currentCartTotal;
+            document.getElementById('cash-change').innerText = formatMoney(change > 0 ? change : 0);
+            document.getElementById('cash-change').classList.toggle('text-red-500', change < 0);
+            document.getElementById('cash-change').classList.toggle('text-blue-600', change >= 0);
+        }
+
+        function addCash(amount) {
+            const input = document.getElementById('cash-tendered');
+            const cur = parseFloat(input.value) || 0;
+            input.value = cur + amount;
+            calculateChange();
+        }
+
+        function setExactCash() {
+            document.getElementById('cash-tendered').value = currentCartTotal.toFixed(2);
+            calculateChange();
+        }
+
+        function processCashPayment() {
+            const tendered = parseFloat(document.getElementById('cash-tendered').value) || 0;
+            if (tendered < currentCartTotal) { alert("Insufficient Amount!"); return; }
+            const change = tendered - currentCartTotal;
+            confirmPayment('Cash', tendered, change);
+        }
+
+        async function triggerSTK() {
+            const phone = document.getElementById('mpesa-phone').value;
+            if(phone.length < 10) { alert("Invalid Phone"); return; }
+            
+            document.getElementById('btn-stk').classList.add('hidden');
+            document.getElementById('mpesa-status').classList.remove('hidden');
+            
+            setTimeout(() => {
+                document.getElementById('mpesa-confirm-manual').classList.remove('hidden');
+            }, 3000);
+        }
+
+        function processMpesaPayment() {
+            confirmPayment('M-Pesa', currentCartTotal, 0);
+        }
+
+        async function confirmPayment(method, tendered, change) {
+            try {
+                let success=false; let saleId=null;
+                if(isOffline){ 
+                    success=true; saleId=Math.floor(Math.random()*10000); 
+                    allSales.push({id:saleId, total_amount:currentCartTotal, date:new Date(), items:JSON.stringify(cart)}); 
+                    cart.forEach(c=>{const p=allProducts.find(x=>x.id===c.id); if(p) p.stock-=c.qty;}); 
+                } else { 
+                    const res=await fetch(`${API_BASE}/checkout`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cart, total: currentCartTotal, paymentMethod:method})}); 
+                    const d=await res.json(); if(d.message==='success'){success=true; saleId=d.id;} 
+                }
+                
+                if(success){ 
+                    closePaymentModal(); 
+                    printReceipt(saleId, currentCartTotal, method, cart, tendered, change); 
+                    cart=[]; updateCartUI(); fetchProducts(); fetchSales(); 
+                }
+            } catch(e){ alert("Error Processing Payment"); }
+        }
+
+        function printReceipt(id, total, method, items, tendered, change) {
+            // Populate fields
+            document.getElementById('r-store-name').innerText = systemSettings.store_name;
+            document.getElementById('r-store-address').innerText = systemSettings.store_address;
+            document.getElementById('r-store-phone').innerText = systemSettings.store_phone;
+            
+            const now = new Date();
+            document.getElementById('r-date').innerText = now.toLocaleDateString();
+            document.getElementById('r-time').innerText = now.toLocaleTimeString();
+            
+            document.getElementById('r-total').innerText = formatMoney(total);
+            document.getElementById('r-method').innerText = method;
+            
+            // Only show tendered/change for Cash
+            if (method === 'Cash') {
+                document.getElementById('r-tendered-row').style.display = 'flex';
+                document.getElementById('r-change-row').style.display = 'flex';
+                document.getElementById('r-tendered').innerText = formatMoney(tendered || total);
+                document.getElementById('r-change').innerText = formatMoney(change || 0);
+            } else {
+                document.getElementById('r-tendered-row').style.display = 'none';
+                document.getElementById('r-change-row').style.display = 'none';
+            }
+
+            // Populate Items
+            const itemsHtml = items.map(i => `
+                <div class="r-flex r-text-sm mb-1">
+                    <span style="width: 10%">${i.qty}</span>
+                    <span style="width: 50%" class="truncate">${i.name}</span>
+                    <span style="width: 20%" class="r-right">${(i.price).toFixed(0)}</span>
+                    <span style="width: 20%" class="r-right">${(i.price * i.qty).toFixed(0)}</span>
+                </div>
+            `).join('');
+            document.getElementById('r-items').innerHTML = itemsHtml;
+
+            // Trigger Print
+            setTimeout(() => window.print(), 500);
+        }
+        // --- PAYMENT LOGIC END ---
+
+        // --- EXISTING LOGIC (Auth, CRUD, etc) ---
+        async function handleLogin(e) { e.preventDefault(); const u=document.getElementById('login-user').value; const p=document.getElementById('login-pass').value; try{ const r=await fetch(`${API_BASE}/login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u,password:p})}); if(r.ok){const d=await r.json(); initializeSession(d.user);}else throw 0; }catch(err){ const f=mockUsers.find(x=>x.username===u && x.password===p); if(f){setOfflineMode();initializeSession(f);}else document.getElementById('login-error').classList.remove('hidden'); } }
+        function initializeSession(user){ currentUser=user; document.getElementById('user-name-display').innerText=user.name; document.getElementById('user-role-display').innerText=user.role; document.getElementById('greeting-text').innerText=`${getGreeting()}, ${user.name.split(' ')[0]}! 👋`; if(user.role==='cashier') document.querySelectorAll('.admin-only').forEach(e=>e.classList.add('hidden')); document.getElementById('login-view').classList.add('hidden'); document.getElementById('app-layout').classList.remove('hidden'); fetchSettings().then(()=>{fetchProducts();fetchSales();fetchUsers();}); }
+        function handleLogout(){ currentUser=null; document.getElementById('app-layout').classList.add('hidden'); document.getElementById('login-view').classList.remove('hidden'); document.getElementById('login-user').value=''; document.getElementById('login-pass').value=''; switchView('dashboard'); }
+        function updateDateTime(){ const d=new Date(); document.getElementById('date-display').innerText=d.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}); document.getElementById('time-display').innerText=d.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'}); }
+        function setOfflineMode(){ if(!isOffline){ isOffline=true; document.getElementById('connection-status').classList.remove('hidden'); } }
+        function switchView(id){ if(currentUser&&currentUser.role==='cashier'&&!['dashboard','pos'].includes(id))return; document.querySelectorAll('.view-section').forEach(e=>e.classList.remove('active')); document.getElementById(`view-${id}`).classList.add('active'); document.querySelectorAll('.nav-item').forEach(e=>e.classList.remove('active')); if(document.getElementById(`nav-${id}`))document.getElementById(`nav-${id}`).classList.add('active'); document.getElementById('page-title').innerText=id.charAt(0).toUpperCase()+id.slice(1); if(id==='dashboard')fetchSales(); if(id==='products')renderInventory(); if(id==='settings')fetchUsers(); }
+        async function fetchSettings(){ try{ const r=await fetch(`${API_BASE}/settings`); if(!r.ok)throw 0; const d=await r.json(); systemSettings={...systemSettings,...d.data}; }catch(e){setOfflineMode();} document.getElementById('set-store-name').value=systemSettings.store_name; document.getElementById('set-store-address').value=systemSettings.store_address; document.getElementById('set-store-phone').value=systemSettings.store_phone; document.getElementById('set-tax-rate').value=systemSettings.tax_rate; document.getElementById('set-currency').value=systemSettings.currency; }
+        async function saveSettings(){ const s={store_name:document.getElementById('set-store-name').value, store_address:document.getElementById('set-store-address').value, store_phone:document.getElementById('set-store-phone').value, tax_rate:document.getElementById('set-tax-rate').value, currency:document.getElementById('set-currency').value}; if(isOffline){systemSettings=s; alert("Saved (Offline)"); updateTotals(); return;} try{ await fetch(`${API_BASE}/settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(s)}); systemSettings=s; alert("Saved!"); updateTotals(); }catch(e){alert("Error");} }
+        async function fetchProducts(){ try{const r=await fetch(`${API_BASE}/products`); if(!r.ok)throw 0; const d=await r.json(); allProducts=d.data;}catch(e){setOfflineMode(); if(!allProducts.length)allProducts=mockProducts;} renderProducts(allProducts); renderInventory(); updateDashboardStats(); }
+        async function fetchSales(){ try{const r=await fetch(`${API_BASE}/sales`); if(!r.ok)throw 0; const d=await r.json(); allSales=d.data;}catch(e){setOfflineMode();} updateDashboardStats(); renderSalesTable(); }
+        function updateDashboardStats(){ const rev=allSales.reduce((s,x)=>s+x.total_amount,0); const ord=allSales.length; const avg=ord?rev/ord:0; document.getElementById('dash-revenue').innerText=formatMoney(rev); document.getElementById('dash-orders').innerText=ord; document.getElementById('dash-products').innerText=allProducts.length; document.getElementById('dash-avg').innerText=formatMoney(avg); const low=allProducts.filter(p=>(p.stock||0)<10); document.getElementById('low-stock-list').innerHTML=low.length?low.map(p=>`<tr><td class="py-2">${p.name}</td><td class="py-2 text-right text-red-500 font-bold">${p.stock}</td></tr>`).join(''):''; const recent=allSales.slice(0,5); document.getElementById('dashboard-sales-table').innerHTML=recent.map(s=>`<tr><td class="p-2">#${s.id}</td><td class="p-2">Items..</td><td class="p-2 font-bold">${formatMoney(s.total_amount)}</td><td class="p-2 text-green-600">Paid</td></tr>`).join(''); }
+        function renderProducts(l){ document.getElementById('product-grid').innerHTML=l.map(p=>`<div onclick="addToCart(${p.id})" class="bg-white p-3 rounded-xl shadow-sm hover:shadow-lg transition cursor-pointer border border-slate-100 flex flex-col group h-full relative overflow-hidden"><div class="h-28 w-full mb-3 overflow-hidden rounded-lg bg-slate-100 relative"><img src="${p.image}" class="w-full h-full object-cover group-hover:scale-110 transition duration-500" onerror="this.src='https://via.placeholder.com/150'">${(p.stock||0)<5?'<div class="absolute top-0 right-0 bg-red-500 text-white text-xs px-2 py-1 rounded-bl-lg">Low</div>':''}</div><div class="mt-auto"><h3 class="font-bold text-slate-800 text-sm mb-1">${p.name}</h3><div class="flex justify-between"><span class="text-blue-700 font-bold text-sm">${formatMoney(p.price)}</span><span class="text-xs text-slate-400">${p.stock||0} left</span></div></div></div>`).join(''); }
+        function renderInventory(){ document.getElementById('inventory-table').innerHTML=allProducts.map(p=>`<tr class="hover:bg-slate-50 border-b border-slate-100 last:border-0 group"><td class="p-4 font-medium text-slate-800">${p.name}</td><td class="p-4 text-slate-500"><span class="bg-slate-100 px-2 py-1 rounded text-xs">${p.category}</span></td><td class="p-4 font-bold ${(p.stock||0)<10?'text-red-500':'text-slate-700'}">${p.stock}</td><td class="p-4">${formatMoney(p.price)}</td><td class="p-4 text-right"><div class="flex justify-end gap-2 opacity-100"><button onclick="openProductModal(${p.id})" class="w-8 h-8 rounded-full bg-blue-50 text-blue-600 hover:bg-blue-100 flex items-center justify-center"><i class="fas fa-pencil"></i></button><button onclick="openStockModal(${p.id})" class="w-8 h-8 rounded-full bg-orange-50 text-orange-600 hover:bg-orange-100 flex items-center justify-center"><i class="fas fa-boxes-stacked"></i></button><button onclick="openDeleteModal(${p.id})" class="w-8 h-8 rounded-full bg-red-50 text-red-600 hover:bg-red-100 flex items-center justify-center"><i class="fas fa-trash-alt"></i></button></div></td></tr>`).join(''); const val=allProducts.reduce((s,p)=>s+(p.price*(p.stock||0)),0); document.getElementById('inv-total-items').innerText=allProducts.length; document.getElementById('inv-total-value').innerText=formatMoney(val); document.getElementById('inv-low-stock').innerText=allProducts.filter(p=>(p.stock||0)<10).length; }
+        function renderSalesTable(){ document.getElementById('full-sales-table').innerHTML=allSales.map(s=>`<tr><td class="p-4">#${s.id}</td><td class="p-4">${new Date(s.date).toLocaleString()}</td><td class="p-4 text-xs">View</td><td class="p-4 font-bold">${formatMoney(s.total_amount)}</td></tr>`).join(''); }
+        function filterProducts(c){ const q=document.getElementById('pos-search').value.toLowerCase(); renderProducts(allProducts.filter(p=>(c==='all'||p.category===c)&&p.name.toLowerCase().includes(q))); }
+        function searchProducts(){ filterProducts('all'); }
+        function addToCart(id){ const p=allProducts.find(x=>x.id===id); const c=cart.find(i=>i.id===id); if(p.stock!==undefined&&(p.stock-(c?.qty||0))<=0){alert("Out of stock!");return;} if(c)c.qty++; else cart.push({...p,qty:1}); updateCartUI(); }
+        function changeQty(id,d){ const i=cart.find(x=>x.id===id); if(!i)return; const p=allProducts.find(x=>x.id===id); if(d>0&&p.stock!==undefined&&(p.stock-i.qty)<=0){alert("No more stock!");return;} i.qty+=d; if(i.qty<=0)cart=cart.filter(x=>x.id!==id); updateCartUI(); }
+        function clearCart(){ if(confirm("Clear?")){cart=[]; updateCartUI();} }
+        function updateCartUI(){ const c=document.getElementById('cart-items'); if(!cart.length){c.innerHTML='<div class="h-full flex flex-col items-center justify-center text-slate-300"><i class="fas fa-basket-shopping text-5xl mb-4"></i><p>Empty</p></div>'; document.getElementById('checkout-btn').disabled=true; document.getElementById('total').innerText=formatMoney(0); return;} c.innerHTML=cart.map(i=>`<div class="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-100 shadow-sm mb-2"><div class="flex flex-col leading-tight"><span class="font-bold text-slate-800 text-sm">${i.name}</span><span class="text-xs text-slate-500">${formatMoney(i.price)} x ${i.qty}</span></div><div class="flex items-center gap-2"><button onclick="changeQty(${i.id},-1)" class="w-6 h-6 rounded bg-slate-100">-</button><span class="font-bold w-4 text-center text-sm">${i.qty}</span><button onclick="changeQty(${i.id},1)" class="w-6 h-6 rounded bg-blue-50 text-blue-600">+</button></div></div>`).join(''); document.getElementById('checkout-btn').disabled=false; updateTotals(); }
+        function updateTotals(){ const s=cart.reduce((a,b)=>a+(b.price*b.qty),0); const t=s*(1+parseFloat(systemSettings.tax_rate)/100); document.getElementById('total').innerText=formatMoney(t); }
+        
+        function openProductModal(id=null){ document.getElementById('product-modal').classList.remove('hidden'); if(id){const p=allProducts.find(x=>x.id===id); document.getElementById('product-modal-title').innerText="Edit"; document.getElementById('prod-id').value=p.id; document.getElementById('prod-name').value=p.name; document.getElementById('prod-price').value=p.price; document.getElementById('prod-stock').value=p.stock; document.getElementById('prod-category').value=p.category; document.getElementById('prod-image').value=p.image;} else {document.getElementById('product-modal-title').innerText="Add"; document.getElementById('prod-id').value=""; document.querySelector('#product-modal form').reset();} }
+        function closeProductModal(){document.getElementById('product-modal').classList.add('hidden');}
+        async function saveProduct(e){ e.preventDefault(); const id=document.getElementById('prod-id').value; const p={name:document.getElementById('prod-name').value, price:parseFloat(document.getElementById('prod-price').value), stock:parseInt(document.getElementById('prod-stock').value), category:document.getElementById('prod-category').value, image:document.getElementById('prod-image').value}; if(isOffline){ if(id){const i=allProducts.findIndex(x=>x.id==id); if(i!==-1)allProducts[i]={...allProducts[i],...p};} else allProducts.push({...p, id:Date.now()}); closeProductModal(); fetchProducts(); return;} const u=id?`${API_BASE}/products/${id}`:`${API_BASE}/products`; const m=id?'PUT':'POST'; try{await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:JSON.stringify(p)}); closeProductModal(); fetchProducts(); alert("Saved");}catch{alert("Error");} }
+        function openStockModal(id){ const p=allProducts.find(x=>x.id===id); document.getElementById('stock-id').value=id; document.getElementById('stock-val').value=p.stock; document.getElementById('stock-modal').classList.remove('hidden'); }
+        function closeStockModal(){document.getElementById('stock-modal').classList.add('hidden');}
+        async function confirmStockUpdate(){ const id=document.getElementById('stock-id').value; const s=parseInt(document.getElementById('stock-val').value); if(isOffline){const p=allProducts.find(x=>x.id==id); if(p)p.stock=s; closeStockModal(); renderInventory(); return;} try{await fetch(`${API_BASE}/products/${id}/stock`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({stock:s})}); closeStockModal(); fetchProducts();}catch{alert("Error");} }
+        function openDeleteModal(id){ document.getElementById('del-id').value=id; document.getElementById('del-target-name').innerText=allProducts.find(x=>x.id===id).name; document.getElementById('del-confirm-input').value=''; document.getElementById('delete-modal').classList.remove('hidden'); }
+        function closeDeleteModal(){document.getElementById('delete-modal').classList.add('hidden');}
+        async function confirmDelete(){ const id=parseInt(document.getElementById('del-id').value); if(document.getElementById('del-confirm-input').value!==allProducts.find(x=>x.id===id).name){alert("Mismatch");return;} if(isOffline){allProducts=allProducts.filter(x=>x.id!==id); closeDeleteModal(); renderInventory(); return;} try{await fetch(`${API_BASE}/products/${id}`,{method:'DELETE'}); closeDeleteModal(); fetchProducts();}catch{alert("Error");} }
+        async function fetchUsers(){ if(!currentUser||currentUser.role!=='admin')return; try{const r=await fetch(`${API_BASE}/users`); if(!r.ok)throw 0; const d=await r.json(); allUsers=d.data;}catch{if(isOffline&&!allUsers.length)allUsers=mockUsers;} renderUsers(); }
+        function renderUsers(){ document.getElementById('users-table-body').innerHTML=allUsers.map(u=>`<tr class="hover:bg-slate-50 transition"><td class="py-3 font-medium">${u.name}</td><td class="py-3 text-slate-500">${u.username}</td><td class="py-3"><span class="px-2 py-1 rounded text-xs font-bold ${u.role==='admin'?'bg-purple-100 text-purple-600':'bg-blue-100 text-blue-600'}">${u.role.toUpperCase()}</span></td><td class="py-3 text-right"><button onclick="deleteUser(${u.id})" class="text-red-500 hover:text-red-700 text-sm"><i class="fas fa-trash"></i></button></td></tr>`).join(''); }
+        function openUserModal(){document.getElementById('user-modal').classList.remove('hidden');}
+        function closeUserModal(){document.getElementById('user-modal').classList.add('hidden');}
+        async function saveUser(e){ e.preventDefault(); const u={name:document.getElementById('user-name').value, username:document.getElementById('user-username').value, password:document.getElementById('user-password').value, role:document.getElementById('user-role').value}; if(isOffline){u.id=Date.now(); allUsers.push(u); closeUserModal(); renderUsers(); return;} try{await fetch(`${API_BASE}/users`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(u)}); closeUserModal(); fetchUsers(); alert("User Added");}catch{alert("Error");} }
+        async function deleteUser(id){ if(!confirm("Delete?"))return; if(isOffline){allUsers=allUsers.filter(u=>u.id!==id); renderUsers(); return;} try{await fetch(`${API_BASE}/users/${id}`,{method:'DELETE'}); fetchUsers();}catch{alert("Error");} }
+    </script>
+</body>
+</html>
